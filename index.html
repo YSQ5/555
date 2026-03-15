@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+
+
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>方天画戟 - 交互式3D展示</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700;900&display=swap" rel="stylesheet">
+
+<style>
+    body {
+        font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+        margin: 0;
+        overflow: hidden; 
+        background-color: #0a0a0a;
+    }
+
+    #canvas-container {
+        width: 100vw;
+        height: 100vh;
+        position: relative;
+        cursor: grab;
+    }
+
+    /* 强制拖拽时的鼠标样式 */
+    #canvas-container.is-dragging {
+        cursor: grabbing !important;
+    }
+
+    /* 加载提示 */
+    #loading-text {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        color: #ffd700;
+        font-size: 1.2rem;
+        letter-spacing: 0.2em;
+        pointer-events: none;
+        z-index: 50;
+        text-shadow: 0 0 10px rgba(255, 215, 0, 0.5);
+        display: none;
+    }
+
+    /* 介绍面板的古风滚动条 */
+    .ancient-scrollbar::-webkit-scrollbar { width: 6px; }
+    .ancient-scrollbar::-webkit-scrollbar-track { background: #1a1a1a; }
+    .ancient-scrollbar::-webkit-scrollbar-thumb { background: #4a3b32; border-radius: 3px; }
+    .ancient-scrollbar::-webkit-scrollbar-thumb:hover { background: #8b6b4a; }
+
+    /* 渐变边框 */
+    .border-gradient {
+        border-image: linear-gradient(to bottom, #8b7355, #ffd700, #8b7355) 1;
+    }
+
+    /* 点击提示文字动画 */
+    @keyframes bounce-pulse {
+        0%, 100% { transform: translate(-50%, 0); opacity: 0.5; }
+        50% { transform: translate(-50%, -10px); opacity: 1; }
+    }
+    .click-hint-anim {
+        animation: bounce-pulse 2s infinite ease-in-out;
+    }
+</style>
+
+
+<!-- 全屏 3D 画布容器 -->
+<div id="canvas-container">
+
+    <div id="loading-text" class="animate-pulse">神兵铸造中...</div>
+
+    <!-- 悬浮交互提示 (模型加载完成后显示) -->
+    <div id="click-hint" class="absolute bottom-24 left-1/2 text-yellow-500 font-bold tracking-[0.2em] text-lg pointer-events-none hidden click-hint-anim z-10 text-shadow-sm">
+        点击神兵 查阅详志
+    </div>
+
+    <!-- 模型上传交互弹窗 -->
+    <div id="upload-overlay" class="absolute inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm">
+        <div class="text-center p-10 border border-yellow-700/50 bg-neutral-900/90 rounded-lg shadow-2xl mx-4">
+            <h3 class="text-3xl text-yellow-500 mb-4 font-bold tracking-widest">召唤神兵</h3>
+            <p class="text-gray-400 mb-8 text-sm tracking-wide">请手动选择您下载到本地的 <span class="text-yellow-400">方天画戟.glb</span> 文件以进行渲染</p>
+            <label class="px-8 py-3 bg-gradient-to-r from-red-900 to-red-700 hover:from-red-800 hover:to-red-600 text-yellow-100 font-bold rounded cursor-pointer border border-red-500/50 transition-all shadow-[0_0_15px_rgba(220,38,38,0.5)] inline-block">
+                <span>选取本地 .glb 模型文件</span>
+                <input type="file" id="glb-file-input" accept=".glb,.gltf" class="hidden">
+            </label>
+        </div>
+    </div>
+
+    <!-- 操作提示 -->
+    <div class="absolute bottom-8 left-1/2 transform -translate-x-1/2 text-gray-500 text-sm tracking-widest pointer-events-none flex items-center gap-2 z-10 w-max">
+        <svg class="w-5 h-5 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"></path></svg>
+        鼠标拖拽旋转 / 滚轮缩放查看细节
+    </div>
+</div>
+
+<!-- 右侧隐藏的详细介绍面板 -->
+<div id="info-panel" class="fixed top-0 right-0 h-full w-full sm:w-[450px] bg-[#111]/95 backdrop-blur-md border-l-2 border-gradient p-8 flex flex-col ancient-scrollbar overflow-y-auto z-40 shadow-[-20px_0_50px_rgba(0,0,0,0.9)] transform translate-x-full transition-transform duration-700 ease-[cubic-bezier(0.23,1,0.32,1)]">
+
+    <!-- 关闭按钮 -->
+    <button id="close-panel-btn" class="absolute top-6 right-6 text-gray-500 hover:text-yellow-500 transition-colors p-2 z-50 focus:outline-none">
+        <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+    </button>
+
+    <!-- 装饰性纹理角 -->
+    <div class="absolute top-0 left-0 w-16 h-16 border-t-2 border-l-2 border-yellow-600/50 opacity-50 m-4 pointer-events-none"></div>
+
+    <div class="text-center mt-4 mb-8">
+        <h1 class="text-4xl font-black text-transparent bg-clip-text bg-gradient-to-b from-yellow-200 via-yellow-500 to-yellow-700 tracking-widest mb-2" style="text-shadow: 2px 2px 4px rgba(0,0,0,0.8);">
+            方天画戟
+        </h1>
+        <p class="text-red-500/80 tracking-[0.3em] font-bold text-sm">人中吕布 · 马中赤兔</p>
+    </div>
+
+    <h2 class="text-2xl font-bold text-yellow-600 mb-6 text-center border-b border-yellow-800/50 pb-4">神兵志</h2>
+
+    <div class="space-y-8 text-gray-300 leading-relaxed text-justify">
+        <section>
+            <h3 class="text-xl text-red-500 mb-2 flex items-center">
+                <span class="w-2 h-2 bg-red-500 rounded-full mr-3"></span>兵器总览
+            </h3>
+            <p>
+                <strong class="text-yellow-400">方天画戟</strong>，中国古代冷兵器时代的巅峰杰作。因其戟杆上常有彩绘装饰，故称“画杆方天戟”。在《三国演义》中，它是无双猛将——温侯**吕布**的标志性专属武器。
+            </p>
+        </section>
+
+        <section>
+            <h3 class="text-xl text-red-500 mb-2 flex items-center">
+                <span class="w-2 h-2 bg-red-500 rounded-full mr-3"></span>形制与设计
+            </h3>
+            <p>
+                此兵器结构极其复杂，顶端作“井”字形，由中间的锋利**枪尖**与两侧的**双重月牙形利刃**组成。集轻兵器和重兵器功能于一身。
+            </p>
+            <ul class="list-disc list-inside mt-3 space-y-2 text-sm text-gray-400">
+                <li><span class="text-gray-200">中锋长矛：</span>长距离刺杀与挑击，穿透力极强。</li>
+                <li><span class="text-gray-200">双侧月牙：</span>提供劈、砍、勾、啄等多维度的攻击方式。</li>
+            </ul>
+        </section>
+
+        <!-- 属性雷达图 -->
+        <section class="mt-8 bg-black/50 p-5 rounded border border-neutral-800 mb-8">
+            <h4 class="text-center text-gray-400 mb-4 text-sm tracking-widest">兵器面板</h4>
+            <div class="space-y-4 text-sm font-sans">
+                <div class="flex items-center">
+                    <span class="w-16 text-right mr-3 text-gray-500 font-bold">杀伤力</span>
+                    <div class="flex-1 bg-neutral-800 h-1.5 rounded overflow-hidden">
+                        <div class="bg-gradient-to-r from-red-600 to-red-400 h-full w-[100%]"></div>
+                    </div>
+                    <span class="ml-3 text-red-400 w-8 font-bold">极</span>
+                </div>
+                <div class="flex items-center">
+                    <span class="w-16 text-right mr-3 text-gray-500 font-bold">攻击距离</span>
+                    <div class="flex-1 bg-neutral-800 h-1.5 rounded overflow-hidden">
+                        <div class="bg-gradient-to-r from-yellow-700 to-yellow-500 h-full w-[90%]"></div>
+                    </div>
+                    <span class="ml-3 text-yellow-500 w-8 font-bold">A+</span>
+                </div>
+                <div class="flex items-center">
+                    <span class="w-16 text-right mr-3 text-gray-500 font-bold">操作难度</span>
+                    <div class="flex-1 bg-neutral-800 h-1.5 rounded overflow-hidden">
+                        <div class="bg-gradient-to-r from-purple-700 to-purple-400 h-full w-[100%]"></div>
+                    </div>
+                    <span class="ml-3 text-purple-400 w-8 font-bold">极</span>
+                </div>
+            </div>
+        </section>
+    </div>
+</div>
+
+<!-- 引入 Three.js 和相关插件 -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+
+<script>
+    window.onload = function() {
+        const container = document.getElementById('canvas-container');
+        const loadingText = document.getElementById('loading-text');
+        const uploadOverlay = document.getElementById('upload-overlay');
+        const infoPanel = document.getElementById('info-panel');
+        const clickHint = document.getElementById('click-hint');
+
+        // 交互状态变量
+        let isPanelOpen = false;
+        let loadedModel = null;
+        let baseScale = 1;                 
+        let currentScaleMultiplier = 1;    
+        let targetScaleMultiplier = 1;     
+        let targetFocusX = 0;              
+        // === 1. 基础场景设置 ===
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x0a0a0a, 0.02);
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 0, 30); 
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); 
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.outputEncoding = THREE.sRGBEncoding; 
+        container.appendChild(renderer.domElement);
+
+        // === 2. 控制器设置 ===
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.autoRotate = true;       
+        controls.autoRotateSpeed = 1.5;
+        controls.minDistance = 5;
+        controls.maxDistance = 50;
+
+        // === 3. 光照设置 ===
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+        dirLight.position.set(10, 20, 10);
+        dirLight.castShadow = true;
+        scene.add(dirLight);
+
+        const backLight = new THREE.PointLight(0xff0000, 2, 50);
+        backLight.position.set(-5, -5, -10);
+        scene.add(backLight);
+
+        const goldLight = new THREE.PointLight(0xffd700, 1.5, 50);
+        goldLight.position.set(5, 5, 10);
+        scene.add(goldLight);
+
+        // === 4. 模型加载逻辑 ===
+        let halberdGroup = new THREE.Group();
+        scene.add(halberdGroup); 
+        const loader = new THREE.GLTFLoader();
+
+        function loadGLBModel(url) {
+            loadingText.style.display = 'block';
+            loadingText.innerText = '神兵铸造中...';
+
+            loader.load(
+                url, 
+                function (gltf) {
+                    const model = gltf.scene;
+                    loadedModel = model; 
+
+                    // 计算包围盒进行自动居中和缩放
+                    const box = new THREE.Box3().setFromObject(model);
+                    const center = box.getCenter(new THREE.Vector3());
+                    const size = box.getSize(new THREE.Vector3());
+
+                    const maxDim = Math.max(size.x, size.y, size.z);
+                    const targetSize = 20;
+                    baseScale = maxDim > 0 ? (targetSize / maxDim) : 1;
+
+                    // 应用初始缩放和居中
+                    model.scale.set(baseScale, baseScale, baseScale);
+                    model.position.x = -center.x * baseScale;
+                    model.position.y = -center.y * baseScale;
+                    model.position.z = -center.z * baseScale;
+
+                    model.traverse(function(node) {
+                        if (node.isMesh) {
+                            node.castShadow = true;
+                            node.receiveShadow = true;
+                        }
+                    });
+
+                    while(halberdGroup.children.length > 0){ halberdGroup.remove(halberdGroup.children[0]); }
+                    halberdGroup.add(model);
+
+                    loadingText.style.display = 'none';
+                    uploadOverlay.style.display = 'none';
+                    clickHint.style.display = 'block';
+                },
+                function (xhr) {
+                    if (xhr.total > 0) {
+                        loadingText.innerText = `神兵铸造中... ${Math.round((xhr.loaded / xhr.total) * 100)}%`;
+                    }
+                },
+                function (error) {
+                    console.error('模型加载失败:', error);
+                    loadingText.style.display = 'none';
+                    uploadOverlay.style.display = 'flex';
+                }
+            );
+        }
+
+        // 本地文件选取事件
+        document.getElementById('glb-file-input').addEventListener('change', function(event) {
+            const file = event.target.files[0];
+            if (file) {
+                uploadOverlay.style.display = 'none';
+                const objectUrl = URL.createObjectURL(file);
+                loadGLBModel(objectUrl);
+            }
+        });
+
+        // 尝试直接加载同目录下的 方天画戟.glb
+        try { loadGLBModel('方天画戟.glb'); } 
+        catch (e) { uploadOverlay.style.display = 'flex'; }
+
+        // === 5. 交互机制：Raycaster 点击检测 ===
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        let pointerDownX = 0;
+        let pointerDownY = 0;
+
+        container.addEventListener('pointerdown', (e) => {
+            pointerDownX = e.clientX;
+            pointerDownY = e.clientY;
+            container.classList.add('is-dragging');
+        });
+
+        window.addEventListener('pointerup', () => {
+            container.classList.remove('is-dragging');
+        });
+
+        container.addEventListener('pointerup', (e) => {
+            if (Math.abs(e.clientX - pointerDownX) > 5 || Math.abs(e.clientY - pointerDownY) > 5) return;
+
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(halberdGroup.children, true);
+
+            if (intersects.length > 0 && !isPanelOpen) {
+                openInfoPanel();
+            }
+        });
+
+        container.addEventListener('pointermove', (e) => {
+            if (container.classList.contains('is-dragging')) return;
+
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+
+            const intersects = raycaster.intersectObjects(halberdGroup.children, true);
+
+            if (intersects.length > 0 && !isPanelOpen) {
+                container.style.cursor = 'pointer';
+            } else {
+                container.style.cursor = 'grab';
+            }
+        });
+
+        // === 6. 面板开关与运镜控制 ===
+        function openInfoPanel() {
+            isPanelOpen = true;
+            infoPanel.classList.remove('translate-x-full');
+            clickHint.style.display = 'none'; 
+            controls.autoRotate = false;      
+            targetScaleMultiplier = 0.65;
+            const offset = window.innerWidth < 768 ? 4 : 8; 
+            targetFocusX = offset; 
+        }
+
+        function closeInfoPanel() {
+            isPanelOpen = false;
+            infoPanel.classList.add('translate-x-full');
+            controls.autoRotate = true;       
+            targetScaleMultiplier = 1.0;
+            targetFocusX = 0; 
+        }
+
+        document.getElementById('close-panel-btn').addEventListener('click', closeInfoPanel);
+
+        // === 7. 氛围粒子系统 ===
+        const particlesGeometry = new THREE.BufferGeometry();
+        const particlesCount = 200;
+        const posArray = new Float32Array(particlesCount * 3);
+        for(let i = 0; i < particlesCount * 3; i++) {
+            posArray[i] = (Math.random() - 0.5) * 30; 
+        }
+        particlesGeometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+        const particlesMaterial = new THREE.PointsMaterial({
+            size: 0.15, color: 0xffaa00, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending
+        });
+        const particlesMesh = new THREE.Points(particlesGeometry, particlesMaterial);
+        scene.add(particlesMesh);
+
+        // === 8. 动画循环 ===
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const elapsedTime = clock.getElapsedTime();
+
+            particlesMesh.rotation.y = elapsedTime * 0.05;
+            particlesMesh.position.y = Math.sin(elapsedTime * 0.2) * 2;
+
+            if(halberdGroup) {
+                halberdGroup.position.y = Math.sin(elapsedTime * 1.5) * 0.5;
+            }
+
+            if (loadedModel) {
+                currentScaleMultiplier = THREE.MathUtils.lerp(currentScaleMultiplier, targetScaleMultiplier, 0.08);
+                const newScale = baseScale * currentScaleMultiplier;
+                loadedModel.scale.set(newScale, newScale, newScale);
+            }
+
+            controls.target.x = THREE.MathUtils.lerp(controls.target.x, targetFocusX, 0.08);
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        animate();
+
+        // 窗口自适应
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            if (isPanelOpen) {
+                targetFocusX = window.innerWidth < 768 ? 4 : 8;
+            }
+        });
+    };
+</script>
